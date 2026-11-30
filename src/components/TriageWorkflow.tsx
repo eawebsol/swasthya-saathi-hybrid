@@ -113,7 +113,15 @@ export const TriageWorkflow: React.FC<TriageWorkflowProps> = ({
     recognition.onerror = () => setIsListening(false);
 
     recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript;
+      // Extract latest clean transcript
+      let transcript = '';
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        transcript += event.results[i][0].transcript;
+      }
+      if (!transcript.trim()) {
+        transcript = event.results[0][0].transcript;
+      }
+
       const lower = transcript.toLowerCase();
       
       // Natural speech intent mapping (English, Hindi, Telugu)
@@ -122,19 +130,32 @@ export const TriageWorkflow: React.FC<TriageWorkflowProps> = ({
         detectedComplaint = 'Acute Fever / Chills';
       } else if (lower.includes('cough') || lower.includes('cold') || lower.includes('खांसी') || lower.includes('दग्गु') || lower.includes('దగ్గు')) {
         detectedComplaint = 'Cold/Cough';
-      } else if (lower.includes('chest') || lower.includes('सीना') || lower.includes('छाती') || lower.includes('గుండె') || lower.includes('छाती')) {
+      } else if (lower.includes('chest') || lower.includes('सीना') || lower.includes('छाती') || lower.includes('గుండె')) {
         detectedComplaint = 'Chest Discomfort / Breathlessness';
       } else if (lower.includes('diarrhea') || lower.includes('loose motion') || lower.includes('दस्त') || lower.includes('విరేచనాలు')) {
         detectedComplaint = 'Severe Diarrhea / Dehydration';
-      } else if (lower.includes('pregnancy') || lower.includes('delivery') || lower.includes('गर्भवती') || lower.includes('గర్భిణీ')) {
+      } else if (lower.includes('pregnancy') || lower.includes('pregnant') || lower.includes('delivery') || lower.includes('गर्भवती') || lower.includes('గర్భిణీ')) {
         detectedComplaint = 'Maternal Health & Pregnancy';
       }
 
-      setSymptoms(prev => ({
-        ...prev,
-        complaint: detectedComplaint || prev.complaint,
-        otherNotes: prev.otherNotes ? `${prev.otherNotes} | [Voice]: ${transcript}` : `[Voice]: ${transcript}`
-      }));
+      setSymptoms(prev => {
+        // Strip out any previous trailing [Voice]: entry to prevent duplicate partial repeats
+        const baseNotes = (prev.otherNotes || '')
+          .replace(/\s*\|\s*\[Voice\]:.*$/, '')
+          .replace(/^\[Voice\]:.*$/, '')
+          .trim();
+
+        const cleanTranscript = transcript.trim();
+        const updatedNotes = baseNotes
+          ? `${baseNotes} | [Voice]: ${cleanTranscript}`
+          : `[Voice]: ${cleanTranscript}`;
+
+        return {
+          ...prev,
+          complaint: detectedComplaint || prev.complaint,
+          otherNotes: updatedNotes
+        };
+      });
     };
 
     recognition.start();
