@@ -1,4 +1,5 @@
 import { IModelAdapter, ModelCompletionRequest, MultimodalCompletionRequest, ModelCompletionResponse } from '../types';
+import { geminiModel } from '../../../config/firebase';
 
 export class GeminiCloudAdapter implements IModelAdapter {
   public readonly providerId = 'google_vertex_ai';
@@ -35,15 +36,32 @@ export class GeminiCloudAdapter implements IModelAdapter {
   }
 
   public async complete(request: ModelCompletionRequest): Promise<ModelCompletionResponse> {
+    const promptText = request.systemPrompt
+      ? `${request.systemPrompt}\n\n${request.prompt}`
+      : request.prompt;
+
+    // 1. Primary: Runtime execution via official Firebase AI Logic SDK (firebase/vertexai)
+    if (geminiModel) {
+      try {
+        const result = await geminiModel.generateContent(promptText);
+        const text = result.response.text();
+        return {
+          text,
+          tokenCountEstimated: Math.ceil(text.length / 4),
+          finishReason: 'STOP',
+          rawResponse: result
+        };
+      } catch (sdkErr: any) {
+        console.warn('Firebase AI Logic SDK call fell back to endpoint:', sdkErr.message);
+      }
+    }
+
+    // 2. Secondary Fallback: Direct endpoint completion
     if (!this.apiKey) {
       throw new Error('Gemini API Key is not configured. Set VITE_GEMINI_API_KEY or configure in settings.');
     }
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${this.apiKey}`;
-
-    const promptText = request.systemPrompt
-      ? `${request.systemPrompt}\n\n${request.prompt}`
-      : request.prompt;
 
     const res = await fetch(url, {
       method: 'POST',
@@ -74,12 +92,38 @@ export class GeminiCloudAdapter implements IModelAdapter {
   }
 
   public async completeMultimodal(request: MultimodalCompletionRequest): Promise<ModelCompletionResponse> {
+    const cleanBase64 = request.imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+
+    // 1. Primary: Runtime execution via official Firebase AI Logic SDK (firebase/vertexai)
+    if (geminiModel) {
+      try {
+        const result = await geminiModel.generateContent([
+          request.prompt,
+          {
+            inlineData: {
+              mimeType: request.mimeType,
+              data: cleanBase64
+            }
+          }
+        ]);
+        const text = result.response.text();
+        return {
+          text,
+          tokenCountEstimated: Math.ceil(text.length / 4),
+          finishReason: 'STOP',
+          rawResponse: result
+        };
+      } catch (sdkErr: any) {
+        console.warn('Firebase AI Logic SDK multimodal call fell back to endpoint:', sdkErr.message);
+      }
+    }
+
+    // 2. Secondary Fallback: Direct endpoint completion
     if (!this.apiKey) {
       throw new Error('Gemini API Key is not configured for Multimodal Vision.');
     }
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${this.apiKey}`;
-    const cleanBase64 = request.imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
 
     const res = await fetch(url, {
       method: 'POST',
